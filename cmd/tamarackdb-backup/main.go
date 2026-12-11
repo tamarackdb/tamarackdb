@@ -13,6 +13,7 @@ import (
 func main() {
 	configPath := flag.String("config", "config.toml", "path to the TOML configuration file")
 	defaultConfig := flag.Bool("default-config", false, "print a starter TOML [backup] configuration to stdout and exit")
+	progress := flag.Bool("progress", false, "log one line per page read from the source")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -26,7 +27,7 @@ func main() {
 		return
 	}
 
-	if err := run(context.Background(), *configPath); err != nil {
+	if err := run(context.Background(), *configPath, *progress); err != nil {
 		log.Fatalf("tamarackdb-backup: %v", err)
 	}
 }

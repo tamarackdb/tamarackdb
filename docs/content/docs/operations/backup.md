@@ -53,6 +53,14 @@ tamarackdb-backup --config backup-config.toml
   from there.
 - A run fails, with a non-zero exit code and the error on stderr, when a page is cut short, or when a page takes more
   than 5 minutes.
+- A run logs one line when it ends. With `--progress`, it also logs one line per page, once the page is written. Use
+  it for a first run, which can take several minutes. The line gives the time spent reading the page from the source,
+  and writing it to the file:
+
+  ```text
+  tamarackdb-backup: page 12: 10000 event(s), sequence 120000, read 1.8s, written 600ms
+  ```
+
 - A backup file holds events only. Projections are left out: they can be rebuilt from events.
 - The backup file is a regular TamarackDB database.
 

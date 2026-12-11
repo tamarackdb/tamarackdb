@@ -75,8 +75,11 @@ type readTrailer struct {
 	HasMore bool `json:"hasMore"`
 }
 
-// run copies the events the backup file doesn't have yet.
-func run(ctx context.Context, configPath string) error {
+// run copies the events the backup file doesn't have yet. With progress
+// set, it logs one line per page, once the page is written, with the time
+// spent reading it from the source and writing it to the file, so an
+// operator can tell which of the two is slow.
+func run(ctx context.Context, configPath string, progress bool) error {
 	cfg, err := config.LoadBackup(configPath)
 	if err != nil {
 		return err
@@ -95,17 +98,24 @@ func run(ctx context.Context, configPath string) error {
 
 	lastSeq := st.LastSequence()
 	var imported int
-	for {
+	for page := 1; ; page++ {
+		readStart := time.Now()
 		events, hasMore, err := fetchPage(ctx, src, cfg, lastSeq, cfg.PageLimit)
 		if err != nil {
 			return err
 		}
+		readTime := time.Since(readStart)
+		writeStart := time.Now()
 		if len(events) > 0 {
 			if err := st.Import(ctx, events); err != nil {
 				return err
 			}
 			lastSeq = events[len(events)-1].Sequence
 			imported += len(events)
+		}
+		if progress {
+			log.Printf("tamarackdb-backup: page %d: %d event(s), sequence %d, read %s, written %s",
+				page, len(events), lastSeq, roundDuration(readTime), roundDuration(time.Since(writeStart)))
 		}
 		if !hasMore {
 			break
@@ -114,6 +124,15 @@ func run(ctx context.Context, configPath string) error {
 
 	log.Printf("tamarackdb-backup: imported %d event(s) into %s, local sequence now %d", imported, path, lastSeq)
 	return nil
+}
+
+// roundDuration keeps a progress line readable: a tenth of a second past
+// one second, a millisecond below.
+func roundDuration(d time.Duration) time.Duration {
+	if d >= time.Second {
+		return d.Round(100 * time.Millisecond)
+	}
+	return d.Round(time.Millisecond)
 }
 
 // fetchPage issues one QUERY /events request against the source for every

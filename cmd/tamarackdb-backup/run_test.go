@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -163,7 +165,7 @@ func TestRunCopiesAllEventsAcrossMultiplePages(t *testing.T) {
 	configPath := writeBackupConfig(t, ts.URL, dataDir, 2) // small page size forces multiple pages
 	backupPath := filepath.Join(dataDir, backupFile)
 
-	if err := run(context.Background(), configPath); err != nil {
+	if err := run(context.Background(), configPath, false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 
@@ -206,7 +208,7 @@ func TestRunResumesFromLastImportedSequence(t *testing.T) {
 	configPath := writeBackupConfig(t, ts.URL, dataDir, 100)
 	backupPath := filepath.Join(dataDir, backupFile)
 
-	if err := run(context.Background(), configPath); err != nil {
+	if err := run(context.Background(), configPath, false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	if got := mustReadAllFrom(t, backupPath); len(got) != 3 {
@@ -214,7 +216,7 @@ func TestRunResumesFromLastImportedSequence(t *testing.T) {
 	}
 
 	mustSourceAppend(2)
-	if err := run(context.Background(), configPath); err != nil {
+	if err := run(context.Background(), configPath, false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	if got := mustReadAllFrom(t, backupPath); len(got) != 5 {
@@ -263,13 +265,13 @@ func TestRunFailsWithoutTouchingAlreadyImportedPages(t *testing.T) {
 	configPath := writeBackupConfig(t, ts.URL, dataDir, 100)
 	backupPath := filepath.Join(dataDir, backupFile)
 
-	if err := run(context.Background(), configPath); err != nil {
+	if err := run(context.Background(), configPath, false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 
 	ts.Close() // subsequent requests to ts.URL now fail
 
-	if err := run(context.Background(), configPath); err == nil {
+	if err := run(context.Background(), configPath, false); err == nil {
 		t.Fatal("run() error = nil, want error when the source is unreachable")
 	}
 
@@ -302,7 +304,7 @@ func TestRunCopiesAllEventsThroughUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := run(context.Background(), configPath); err != nil {
+	if err := run(context.Background(), configPath, false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	got := mustReadAllFrom(t, backupPath)
@@ -332,7 +334,7 @@ func TestRunBacksUpAnEmptySource(t *testing.T) {
 	ts := newSourceServer(t, sourceStore)
 	dataDir := filepath.Join(t.TempDir(), "backup")
 
-	if err := run(context.Background(), writeBackupConfig(t, ts.URL, dataDir, 100)); err != nil {
+	if err := run(context.Background(), writeBackupConfig(t, ts.URL, dataDir, 100), false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	if files := backupFiles(t, dataDir); len(files) != 1 || files[0] != backupFile {
@@ -347,7 +349,7 @@ func TestRunCreatesItsDataDirPrivate(t *testing.T) {
 	ts := newSourceServer(t, sourceStore)
 	dataDir := filepath.Join(t.TempDir(), "backup")
 
-	if err := run(context.Background(), writeBackupConfig(t, ts.URL, dataDir, 100)); err != nil {
+	if err := run(context.Background(), writeBackupConfig(t, ts.URL, dataDir, 100), false); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	info, err := os.Stat(dataDir)
@@ -356,5 +358,61 @@ func TestRunCreatesItsDataDirPrivate(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o700 {
 		t.Errorf("dataDir permissions = %o, want 700", perm)
+	}
+}
+
+func TestRunLogsOneLinePerPageWithProgress(t *testing.T) {
+	sourceStore, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "source.db"), 0)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer sourceStore.Close()
+	for i := 0; i < 5; i++ {
+		if _, err := sourceStore.Append(context.Background(), dcb.NewPendingEvents([]dcb.EventData{{Type: "Seeded"}}, dcb.Now()), nil, projection.Writes{}); err != nil {
+			t.Fatalf("Append() error = %v", err)
+		}
+	}
+	ts := newSourceServer(t, sourceStore)
+
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	pageLines := func() []string {
+		var lines []string
+		for _, line := range strings.Split(out.String(), "\n") {
+			if strings.Contains(line, "tamarackdb-backup: page ") {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+
+	// Without --progress: the summary line only.
+	if err := run(context.Background(), writeBackupConfig(t, ts.URL, filepath.Join(t.TempDir(), "quiet"), 2), false); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	if got := pageLines(); len(got) != 0 {
+		t.Fatalf("page lines without progress = %q, want none", got)
+	}
+
+	// With --progress: 5 events in pages of 2 make 3 pages.
+	out.Reset()
+	if err := run(context.Background(), writeBackupConfig(t, ts.URL, filepath.Join(t.TempDir(), "verbose"), 2), true); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	got := pageLines()
+	want := []string{
+		"page 1: 2 event(s), sequence 2, read ",
+		"page 2: 2 event(s), sequence 4, read ",
+		"page 3: 1 event(s), sequence 5, read ",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("page lines = %q, want %d", got, len(want))
+	}
+	for i, w := range want {
+		if !strings.Contains(got[i], w) || !strings.Contains(got[i], ", written ") {
+			t.Errorf("page line %d = %q, want it to contain %q and the write time", i, got[i], w)
+		}
 	}
 }
