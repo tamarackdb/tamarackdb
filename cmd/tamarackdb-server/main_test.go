@@ -106,3 +106,59 @@ func TestRequireDatabaseAcceptsAnExistingFile(t *testing.T) {
 		t.Fatalf("requireDatabase() = %v, want nil", err)
 	}
 }
+
+// writeConfig writes body to a config.toml in a new temporary directory
+// and returns its path.
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCheckConfigFilePrintsOKThenTheResolvedConfig(t *testing.T) {
+	path := writeConfig(t, "[server]\nport = 9000\n")
+	var out strings.Builder
+	if err := checkConfigFile(&out, path); err != nil {
+		t.Fatalf("checkConfigFile() error = %v", err)
+	}
+	got := out.String()
+	if !strings.HasPrefix(got, "config OK\n\nsocketPath: ") {
+		t.Errorf("output = %q, want it to start with \"config OK\", a blank line, then socketPath", got)
+	}
+	for _, line := range []string{"port: 9000\n", "dataDir: " + config.DefaultDataDir + "\n"} {
+		if !strings.Contains(got, line) {
+			t.Errorf("output = %q, want it to contain %q", got, line)
+		}
+	}
+}
+
+func TestCheckConfigFileRefusesAnUnknownKey(t *testing.T) {
+	path := writeConfig(t, "[server]\nprot = 9000\n")
+	var out strings.Builder
+	err := checkConfigFile(&out, path)
+	if err == nil || !strings.Contains(err.Error(), "server.prot") {
+		t.Fatalf("checkConfigFile() error = %v, want an error naming server.prot", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("output = %q, want nothing on an invalid config", out.String())
+	}
+}
+
+// The check runs next to a server already serving: it looks at neither
+// the database nor the socket.
+func TestCheckConfigFileIgnoresTheDatabaseAndTheSocket(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	path := writeConfig(t, "[server]\n"+
+		"socketPath = \""+filepath.Join(missing, "s.sock")+"\"\n"+
+		"dataDir = \""+missing+"\"\n")
+	var out strings.Builder
+	if err := checkConfigFile(&out, path); err != nil {
+		t.Fatalf("checkConfigFile() error = %v, want nil with a missing dataDir and socket directory", err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("%s exists after checkConfigFile(), Stat error = %v, want it left alone", missing, err)
+	}
+}

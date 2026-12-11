@@ -28,6 +28,20 @@ tamarackdb-server --default-config > config.toml
 tamarackdb-backup --default-config >> config.toml
 ```
 
+Check a file before restarting the server with it:
+
+```sh
+sudo -u tamarackdb tamarackdb-server --check-config --config /etc/tamarackdb/config.toml
+```
+
+- It loads the settings as the server does, prints `config OK` then the settings resolved, and exits. It opens
+  neither the database nor the socket.
+- An unknown key, or a value that is invalid or of the wrong type, makes it exit with code 1 and an error naming it.
+- It reads the environment of the shell it runs in, not the one of the systemd unit. Settings set in the unit, such as
+  `TAMARACKDB_AUTH_TOKEN_FILE`, don't show up in its output.
+- It reads `authTokenFile` when the file or the environment sets it. Run it as the server's user, so it fails when
+  the server couldn't read the token either.
+
 ## Settings
 
 | Key | Environment variable | Default | What it sets |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -35,6 +36,7 @@ func main() {
 	configPath := flag.String("config", "config.toml", "path to the TOML configuration file (optional; falls back to TAMARACKDB_* environment variables)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	defaultConfig := flag.Bool("default-config", false, "print a starter TOML [server] configuration to stdout and exit")
+	checkConfig := flag.Bool("check-config", false, "load and validate the configuration, print it resolved, and exit")
 	flag.Parse()
 
 	if *showVersion {
@@ -47,6 +49,13 @@ func main() {
 		return
 	}
 
+	if *checkConfig {
+		if err := checkConfigFile(os.Stdout, *configPath); err != nil {
+			log.Fatalf("tamarackdb-server: %v", err)
+		}
+		return
+	}
+
 	fmt.Print(banner)
 	fmt.Printf("\nTamarackDB %s\nhttps://tamarackdb.github.io\n\n", buildinfo.Version)
 
@@ -55,29 +64,8 @@ func main() {
 		log.Fatalf("tamarackdb-server: %v", err)
 	}
 
-	fmt.Printf("socketPath: %s\n", cfg.SocketPath)
-	fmt.Printf("socketMode: %s\n", cfg.SocketMode)
-	fmt.Printf("bindAddress: %s\n", cfg.BindAddress)
-	fmt.Printf("port: %d\n", cfg.Port)
-	fmt.Printf("authTokenFile: %s\n", cfg.AuthTokenFile)
-	fmt.Printf("allowNoAuth: %t\n", cfg.AllowNoAuth)
-	fmt.Printf("dataDir: %s\n", cfg.DataDir)
-	fmt.Printf("devMode: %t\n", cfg.DevMode)
-	fmt.Printf("logLevel: %s\n", cfg.LogLevel)
-	fmt.Printf("defaultEventsPerPage: %d\n", cfg.DefaultEventsPerPage)
-	fmt.Printf("maxEventsPerPage: %d\n", cfg.MaxEventsPerPage)
-	fmt.Printf("maxEventSize: %d\n", cfg.MaxEventSize)
-	fmt.Printf("maxProjectionSize: %d\n", cfg.MaxProjectionSize)
-	fmt.Printf("maxEventsPerTx: %d\n", cfg.MaxEventsPerTx)
-	fmt.Printf("maxReadsPerTx: %d\n", cfg.MaxReadsPerTx)
-	fmt.Printf("maxProjectionsPerTx: %d\n", cfg.MaxProjectionsPerTx)
-	fmt.Printf("maxProjectionsPerWrite: %d\n", cfg.MaxProjectionsPerWrite)
-	fmt.Printf("maxEventsPerTxRead: %d\n", cfg.MaxEventsPerTxRead)
-	fmt.Printf("maxRequestBodySize: %d\n", cfg.MaxRequestBodySize)
-	fmt.Printf("maxQueuedWrites: %d\n", cfg.MaxQueuedWrites)
-	fmt.Printf("readPoolSize: %d\n", cfg.ReadPoolSize)
-	fmt.Printf("txIdleTimeout: %d\n", cfg.TxIdleTimeout)
-	fmt.Printf("maxOpenTx: %d\n\n", cfg.MaxOpenTx)
+	printConfig(os.Stdout, *cfg)
+	fmt.Println()
 
 	if err := requireDatabase(*cfg); err != nil {
 		log.Fatalf("tamarackdb-server: %v", err)
@@ -199,6 +187,49 @@ func main() {
 		log.Printf("tamarackdb-server: store close error: %v", err)
 	}
 	os.Exit(exitCode)
+}
+
+// checkConfigFile loads and validates the configuration at path, as the
+// server does at startup, and writes "config OK", a blank line, and the
+// resolved configuration to w. It only checks the configuration itself:
+// it MUST NOT open the store or the listener, so it runs next to a server
+// already serving with the same configuration.
+func checkConfigFile(w io.Writer, path string) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(w, "config OK\n\n")
+	printConfig(w, *cfg)
+	return nil
+}
+
+// printConfig writes the resolved configuration to w, one key per
+// line. It prints authTokenFile, never the token it holds.
+func printConfig(w io.Writer, cfg config.Config) {
+	fmt.Fprintf(w, "socketPath: %s\n", cfg.SocketPath)
+	fmt.Fprintf(w, "socketMode: %s\n", cfg.SocketMode)
+	fmt.Fprintf(w, "bindAddress: %s\n", cfg.BindAddress)
+	fmt.Fprintf(w, "port: %d\n", cfg.Port)
+	fmt.Fprintf(w, "authTokenFile: %s\n", cfg.AuthTokenFile)
+	fmt.Fprintf(w, "allowNoAuth: %t\n", cfg.AllowNoAuth)
+	fmt.Fprintf(w, "dataDir: %s\n", cfg.DataDir)
+	fmt.Fprintf(w, "devMode: %t\n", cfg.DevMode)
+	fmt.Fprintf(w, "logLevel: %s\n", cfg.LogLevel)
+	fmt.Fprintf(w, "defaultEventsPerPage: %d\n", cfg.DefaultEventsPerPage)
+	fmt.Fprintf(w, "maxEventsPerPage: %d\n", cfg.MaxEventsPerPage)
+	fmt.Fprintf(w, "maxEventSize: %d\n", cfg.MaxEventSize)
+	fmt.Fprintf(w, "maxProjectionSize: %d\n", cfg.MaxProjectionSize)
+	fmt.Fprintf(w, "maxEventsPerTx: %d\n", cfg.MaxEventsPerTx)
+	fmt.Fprintf(w, "maxReadsPerTx: %d\n", cfg.MaxReadsPerTx)
+	fmt.Fprintf(w, "maxProjectionsPerTx: %d\n", cfg.MaxProjectionsPerTx)
+	fmt.Fprintf(w, "maxProjectionsPerWrite: %d\n", cfg.MaxProjectionsPerWrite)
+	fmt.Fprintf(w, "maxEventsPerTxRead: %d\n", cfg.MaxEventsPerTxRead)
+	fmt.Fprintf(w, "maxRequestBodySize: %d\n", cfg.MaxRequestBodySize)
+	fmt.Fprintf(w, "maxQueuedWrites: %d\n", cfg.MaxQueuedWrites)
+	fmt.Fprintf(w, "readPoolSize: %d\n", cfg.ReadPoolSize)
+	fmt.Fprintf(w, "txIdleTimeout: %d\n", cfg.TxIdleTimeout)
+	fmt.Fprintf(w, "maxOpenTx: %d\n", cfg.MaxOpenTx)
 }
 
 // listenUnix listens on a unix socket at path, then sets its permissions

@@ -2,6 +2,11 @@
 // configuration, opens the SQLite store, and serves the HTTP API until a
 // shutdown signal or a fatal storage error.
 //
+// With --check-config, it only loads and validates the configuration,
+// prints it resolved, and exits: 0 when it is valid, 1 otherwise. It
+// opens neither the store nor the listener, so it runs safely next to a
+// server already serving with the same configuration.
+//
 // # Startup
 //
 //  1. It prints its version and its resolved configuration to stdout.
